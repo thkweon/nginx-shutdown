@@ -6,14 +6,12 @@
   hosts: localhost
   gather_facts: false
   tasks:
-    # 1. Semaphore 내부에 1회용 임시 SSH 키쌍 생성
     - name: Generate temporary SSH keypair
       community.crypto.openssh_keypair:
         path: /tmp/dynamic_ssh_key
         type: ed25519
       register: temp_keypair
 
-    # 2. Vault AppRole 로그인 (경로를 approle-ssh 로 수정!)
     - name: Login to Vault AppRole
       uri:
         url: "{{ lookup('env', 'VAULT_ADDR') }}/v1/auth/approle-ssh/login"
@@ -24,7 +22,6 @@
           secret_id: "{{ lookup('env', 'VAULT_SECRET_ID') }}"
       register: vault_login
 
-    # 3. 생성한 공개키를 shadowlinux 엔진에 던져서 서명(Certificate) 받아오기
     - name: Sign SSH Public Key via Vault
       uri:
         url: "{{ lookup('env', 'VAULT_ADDR') }}/v1/ssh/sign/shadowlinux"
@@ -36,14 +33,12 @@
           public_key: "{{ temp_keypair.public_key }}"
       register: vault_signed_cert
 
-    # 4. 받아온 서명(인증서)을 파일로 저장 (-cert.pub 확장자 필수)
     - name: Save signed certificate to file
       copy:
         content: "{{ vault_signed_cert.json.data.signed_key }}"
         dest: "/tmp/dynamic_ssh_key-cert.pub"
         mode: '0644'
 
-    # 5. 접속할 타겟 서버들에 "이 Private Key와 서명된 Cert를 같이 써라" 라고 지시
     - name: Apply SSH Key and Certificate to target hosts
       set_fact:
         ansible_ssh_private_key_file: "/tmp/dynamic_ssh_key"
@@ -53,25 +48,78 @@
       loop: "{{ groups['all'] }}"
 
 # ==========================================
-# 2. 타겟 서버에 Nginx 웹 서버 종료 후 status 확인하여 종료 되었는지 확인
+# 2. 타겟 서버에 Nginx 웹 서버 종료 및 검증 (Linux & macOS)
 # ==========================================
 - name: Stop Nginx Web Server and Verify
   hosts: all
-  become: true
+  gather_facts: true
   tasks:
-    - name: Stop Nginx service
+    # ------------------------------------------
+    # [Linux] systemd를 이용한 Nginx 종료 및 확인
+    # ------------------------------------------
+    - name: (Linux) Stop Nginx service
       ansible.builtin.systemd:
         name: nginx
         state: stopped
+      when: ansible_os_family == "Debian"
+      become: true
 
-    - name: Check Nginx service status
+    - name: (Linux) Check Nginx service status
       ansible.builtin.systemd:
         name: nginx
-      register: nginx_status
+      register: linux_nginx_status
+      when: ansible_os_family == "Debian"
+      become: true
 
-    - name: Verify that Nginx is stopped
+    - name: (Linux) Verify that Nginx is stopped
       ansible.builtin.assert:
         that:
-          - nginx_status.status.ActiveState == "inactive" or nginx_status.status.ActiveState == "failed"
-        fail_msg: "Nginx가 정상적으로 종료되지 않았습니다! (현재 상태: {{ nginx_status.status.ActiveState }})"
+          - linux_nginx_status.status.ActiveState == "inactive" or linux_nginx_status.status.ActiveState == "failed"
+        fail_msg: "Nginx가 정상적으로 종료되지 않았습니다! (현재 상태: {{ linux_nginx_status.status.ActiveState }})"
         success_msg: "Nginx 웹 서버가 성공적으로 종료되었습니다."
+      when: ansible_os_family == "Debian"
+
+    # ------------------------------------------
+    # [macOS] shell 명령어를 이용한 Nginx 종료 및 확인
+    # ------------------------------------------
+    - name: (macOS) Stop Nginx service manually
+      shell: |
+        NGINX_BIN=$(which nginx || echo "/usr/local/bin/nginx")
+        if pgrep nginx > /dev/null; then
+          $NGINX_BIN -s stop
+        else
+          echo "Already stopped"
+        fi
+      when: ansible_os_family == "Darwin"
+      register: mac_stop_res
+      changed_when: "'Already stopped' not in mac_stop_res.stdout"
+
+    - name: (macOS) Check Nginx process status
+      shell: pgrep nginx || true
+      when: ansible_os_family == "Darwin"
+      register: mac_nginx_status
+      changed_when: false
+
+    - name: (macOS) Verify that Nginx is stopped
+      ansible.builtin.assert:
+        that:
+          - mac_nginx_status.stdout == ""
+        fail_msg: "Nginx가 정상적으로 종료되지 않았습니다! (남아있는 PID: {{ mac_nginx_status.stdout }})"
+        success_msg: "Nginx 웹 서버가 성공적으로 종료되었습니다."
+      when: ansible_os_family == "Darwin"
+
+# ==========================================
+# 3. 임시 파일 정리 (Localhost)
+# ==========================================
+- name: Cleanup temporary key files
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Remove temp keys
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/tmp/dynamic_ssh_key"
+        - "/tmp/dynamic_ssh_key.pub"
+        - "/tmp/dynamic_ssh_key-cert.pub"
