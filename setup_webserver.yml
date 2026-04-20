@@ -86,7 +86,8 @@
       shell: |
         NGINX_BIN=$(which nginx || echo "/usr/local/bin/nginx")
         if pgrep nginx > /dev/null; then
-          $NGINX_BIN -s stop
+          # 시작할 때 사용했던 커스텀 PID 경로를 알려주면서 종료 (실패 시 프로세스 강제 종료)
+          $NGINX_BIN -g "pid /usr/local/var/run/nginx/nginx.pid;" -s stop || pkill nginx
         else
           echo "Already stopped"
         fi
