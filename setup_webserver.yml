@@ -96,9 +96,11 @@
         - name: (macOS) Stop Nginx service manually
           ansible.builtin.shell: |
             NGINX_BIN=$(which nginx || echo "/usr/local/bin/nginx")
-            if pgrep -x nginx > /dev/null; then
+            # macOS의 nginx 프로세스 이름은 "nginx: master process" / "nginx: worker process" 형태이므로
+            # 정확히 일치(-x)가 아니라 "nginx로 시작하는" 패턴으로 찾는다
+            if pgrep '^nginx' > /dev/null; then
               # 시작할 때 사용했던 커스텀 PID 경로를 알려주면서 종료 (실패 시 프로세스 강제 종료)
-              $NGINX_BIN -g "pid /usr/local/var/run/nginx/nginx.pid;" -s stop || pkill -x nginx
+              $NGINX_BIN -g "pid /usr/local/var/run/nginx/nginx.pid;" -s stop || pkill '^nginx'
             else
               echo "Already stopped"
             fi
@@ -107,12 +109,14 @@
 
         # nginx 프로세스가 내려가는 데 시간이 걸릴 수 있어 최대 10초 동안 재확인
         - name: (macOS) Check Nginx process status
-          ansible.builtin.shell: pgrep -x nginx || true
+          ansible.builtin.shell: pgrep '^nginx' || true
           register: mac_nginx_status
           changed_when: false
           until: mac_nginx_status.stdout == ""
           retries: 5
           delay: 2
+          # 재시도 후에도 남아 있으면 아래 assert에서 PID와 함께 실패 메시지 출력
+          ignore_errors: true
 
         - name: (macOS) Verify that Nginx is stopped
           ansible.builtin.assert:
