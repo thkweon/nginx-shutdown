@@ -61,14 +61,14 @@
       ansible.builtin.systemd:
         name: nginx
         state: stopped
-      when: ansible_os_family == "Debian"
+      when: ansible_facts['hostname'] == "Debian"
       become: true
 
     - name: (Linux) Check Nginx service status
       ansible.builtin.systemd:
         name: nginx
       register: linux_nginx_status
-      when: ansible_os_family == "Debian"
+      when: ansible_facts['hostname'] == "Debian"
       become: true
 
     - name: (Linux) Verify that Nginx is stopped
@@ -77,7 +77,7 @@
           - linux_nginx_status.status.ActiveState == "inactive" or linux_nginx_status.status.ActiveState == "failed"
         fail_msg: "Nginx가 정상적으로 종료되지 않았습니다! (현재 상태: {{ linux_nginx_status.status.ActiveState }})"
         success_msg: "Nginx 웹 서버가 성공적으로 종료되었습니다."
-      when: ansible_os_family == "Debian"
+      when: ansible_facts['hostname'] == "Debian"
 
     # ------------------------------------------
     # [macOS] shell 명령어를 이용한 Nginx 종료 및 확인
@@ -91,13 +91,13 @@
         else
           echo "Already stopped"
         fi
-      when: ansible_os_family == "Darwin"
+      when: ansible_facts['hostname'] == "Darwin"
       register: mac_stop_res
       changed_when: "'Already stopped' not in mac_stop_res.stdout"
 
     - name: (macOS) Check Nginx process status
       shell: pgrep nginx || true
-      when: ansible_os_family == "Darwin"
+      when: ansible_facts['hostname'] == "Darwin"
       register: mac_nginx_status
       changed_when: false
 
@@ -107,7 +107,7 @@
           - mac_nginx_status.stdout == ""
         fail_msg: "Nginx가 정상적으로 종료되지 않았습니다! (남아있는 PID: {{ mac_nginx_status.stdout }})"
         success_msg: "Nginx 웹 서버가 성공적으로 종료되었습니다."
-      when: ansible_os_family == "Darwin"
+      when: ansible_facts['hostname'] == "Darwin"
 
 # ==========================================
 # 3. 임시 파일 정리 (Localhost)
